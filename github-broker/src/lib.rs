@@ -129,7 +129,9 @@ pub fn publish(api:&mut impl Api,broker:&mut Broker,scope:&Scope,jwt:&str,contro
             let remote=c["status"].as_str().ok_or(Error::InvalidResponse)?;
             if remote==state && c["conclusion"].as_str()==conclusion {return Ok(id);}
             if remote=="completed" || (remote=="in_progress" && state=="queued") {return Err(Error::Stale);}
-            api.call("PATCH",&format!("{path}/check-runs/{id}"),token,Some(body))?
+            let updated=api.call("PATCH",&format!("{path}/check-runs/{id}"),token,Some(body))?;
+            if updated["id"].as_u64()!=Some(id){return Err(Error::Scope);}
+            updated
         }else{
             body["external_id"]=json!(check_id); body["head_sha"]=json!(revision);
             api.call("POST",&format!("{path}/check-runs"),token,Some(body))?
@@ -137,6 +139,10 @@ pub fn publish(api:&mut impl Api,broker:&mut Broker,scope:&Scope,jwt:&str,contro
     };
     if res["app"]["id"].as_u64()!=Some(scope.app) || res["head_sha"].as_str()!=Some(revision.as_str()) ||
        res["external_id"].as_str()!=Some(check_id.as_str()) || res["name"].as_str()!=Some(NAME) {return Err(Error::Scope);}
+    let (expected_status,expected_conclusion)=intent.status.remote();
+    if res["status"].as_str()!=Some(expected_status) || res["conclusion"].as_str()!=expected_conclusion {
+        return Err(Error::InvalidResponse);
+    }
     res["id"].as_u64().filter(|i|*i>0).ok_or(Error::InvalidResponse)
 }
 #[cfg(test)]
@@ -177,6 +183,15 @@ mod tests{
         assert_eq!(publish(&mut api,&mut b,&scope(),"jwt","node-1",0,&input(Status::Built)),Ok(17));
         assert_eq!(publish(&mut api,&mut b,&scope(),"jwt","node-1",0,&input(Status::Queued)),Err(Error::Stale));
         assert_eq!(api.calls.len(),3);
+    }
+    #[test] fn mismatched_remote_write_response_is_not_acknowledgeable(){
+        let mut api=fake(vec![issued(),json!({"total_count":0,"check_runs":[]}),remote("in_progress",None)]);
+        let mut b=Broker::default();
+        assert_eq!(publish(&mut api,&mut b,&scope(),"jwt","node-1",0,&input(Status::Built)),Err(Error::InvalidResponse));
+        let list=json!({"total_count":1,"check_runs":[remote("in_progress",None)]});
+        let mut wrong=remote("completed",Some("success"));wrong["id"]=json!(18);
+        let mut api=fake(vec![issued(),list,wrong]);let mut b=Broker::default();
+        assert_eq!(publish(&mut api,&mut b,&scope(),"jwt","node-1",0,&input(Status::Built)),Err(Error::Scope));
     }
     #[test] fn ambiguous_create_refuses_multiple_or_truncated(){
         let mut api=fake(vec![issued(),json!({"total_count":101,"check_runs":[]})]);let mut b=Broker::default();
