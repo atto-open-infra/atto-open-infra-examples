@@ -1,0 +1,15 @@
+[package]
+name = "atto-open-infra-examples"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+atto-object-store = { git = "https://github.com/atto-open-infra/atto-object-store.rs.git", rev = "401689d9b568f9afca3654e0006a25e2abb3cc9c" }
+atto-fencing = { git = "https://github.com/atto-open-infra/atto-fencing.rs.git", rev = "55b58d00b87c1c7d4d8dbc533c9d530f77ecdd31" }
+atto-storage-sqlite = { git = "https://github.com/atto-open-infra/atto-storage-sqlite.rs.git", rev = "b2c8ac356791f141e40685574289efc7fee04658" }
+atto-migration = { git = "https://github.com/atto-open-infra/atto-migration.rs.git", rev = "3281a491c0de0d1f8811f7285d4254b4ae9b1f40" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+[dev-dependencies]
+tempfile = "3"
