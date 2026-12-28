@@ -1,0 +1,20 @@
+name: Ephemeral QEMU worker fixture
+on:
+  pull_request:
+    paths: ['qemu-worker/**','.github/workflows/qemu-worker.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path qemu-worker/Cargo.toml
+      - name: Install QEMU fixture dependency
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - name: Boot disposable TCG fixture
+        run: cargo test --manifest-path qemu-worker/Cargo.toml -- --ignored --nocapture
