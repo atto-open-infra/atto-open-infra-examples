@@ -49,9 +49,10 @@ impl Worker{
         if !image.starts_with(&self.work)||!fs::metadata(&image)?.is_file(){return Err(Error::UnsafePath);}
         let log=self.work.join("serial.log");
         let _log=fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&log)?;
+        let hypervisor=fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(self.work.join("hypervisor.log"))?;
         let args=self.args(&image,&log)?;
         let child=Command::new(&self.binary).args(args).current_dir(&self.work).env_clear()
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(hypervisor)).spawn()?;
         let mut child=ChildGuard(child);let start=Instant::now();
         loop{
             if let Some(status)=child.0.try_wait()?{return Ok(Observation::Exited(status.code()));}
@@ -72,8 +73,13 @@ impl Drop for ChildGuard{fn drop(&mut self){if self.0.try_wait().ok().flatten().
 #[cfg(test)]
 mod tests{
     use super::*;
+    fn private_tmp()->tempfile::TempDir{
+        let d=tempfile::tempdir_in("/tmp").unwrap();
+        fs::set_permissions(d.path(),fs::Permissions::from_mode(0o700)).unwrap();
+        d
+    }
     #[test]fn command_has_isolation_and_no_shell(){
-        let d=tempfile::tempdir().unwrap();
+        let d=private_tmp();
         let w=Worker::new(Path::new("/bin/true"),d.path(),Accelerator::Kvm).unwrap();
         let a=w.args(&d.path().join("raw.img"),&d.path().join("serial.log")).unwrap();
         assert!(a.windows(2).any(|x|x[0]=="-nic"&&x[1]=="none"));
@@ -82,7 +88,7 @@ mod tests{
         assert!(matches!(absolute_safe(Path::new("/tmp/a,b")),Err(Error::UnsafePath)));
     }
     #[test]fn private_directory_and_image_scope(){
-        let d=tempfile::tempdir().unwrap();let other=tempfile::tempdir().unwrap();
+        let d=private_tmp();let other=private_tmp();
         let outside=other.path().join("disk");fs::write(&outside,[0]).unwrap();
         let w=Worker::new(Path::new("/bin/true"),d.path(),Accelerator::Kvm).unwrap();
         assert!(matches!(w.run(&outside,Duration::from_secs(1)),Err(Error::UnsafePath)));
@@ -92,7 +98,7 @@ mod tests{
     /// Real TCG fixture: bare boot sector writes a serial marker then halts.
     /// Fixture tests actual VM execution and host-side timeout, not security isolation.
     #[test]#[ignore]fn real_qemu_boot_and_timeout(){
-        let d=tempfile::tempdir().unwrap();let disk=d.path().join("fixture.img");
+        let d=private_tmp();let disk=d.path().join("fixture.img");
         let mut bytes=vec![0u8;16*1024*1024];
         // Initialize COM1, write "ATTO", then halt forever.
         let code=[0xfa,0xba,0xfb,0x03,0xb0,0x80,0xee,0xba,0xf8,0x03,0xb0,0x01,0xee,
@@ -100,7 +106,8 @@ mod tests{
           0xb0,0x41,0xee,0xb0,0x54,0xee,0xb0,0x54,0xee,0xb0,0x4f,0xee,0xfa,0xf4,0xeb,0xfd];
         bytes[..code.len()].copy_from_slice(&code);bytes[510]=0x55;bytes[511]=0xaa;fs::write(&disk,&bytes).unwrap();
         let w=Worker::new(Path::new("/usr/bin/qemu-system-x86_64"),d.path(),Accelerator::TcgFixture).unwrap();
-        assert_eq!(w.run(&disk,Duration::from_secs(8)).unwrap(),Observation::TimedOut);
+        let observation=w.run(&disk,Duration::from_secs(8)).unwrap();
+        assert_eq!(observation,Observation::TimedOut,"fixture QEMU stderr: {}",fs::read_to_string(d.path().join("hypervisor.log")).unwrap_or_default());
         let log=fs::read(d.path().join("serial.log")).unwrap();assert!(log.windows(4).any(|b|b==b"ATTO"),"no guest serial marker");
         assert_eq!(fs::read(&disk).unwrap(),bytes);
         assert!(w.run(&disk,Duration::from_secs(1)).is_err(),"attempt log must not be reused");
