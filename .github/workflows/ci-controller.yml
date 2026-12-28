@@ -1,0 +1,16 @@
+name: CI controller integration
+on:
+  pull_request:
+    paths: ['ci-controller/**','github-ingress/**','github-broker/**','.github/workflows/ci-controller.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path ci-controller/Cargo.toml

@@ -1,0 +1,13 @@
+[package]
+name = "atto-ci-controller-reference"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+atto-scheduler = { git = "https://github.com/atto-open-infra/atto-scheduler.rs.git", rev = "d198e9683f1a778c25029921beffbdfd65d986f7" }
+atto-github-ingress-reference = { path = "../github-ingress" }
+atto-github-broker-reference = { path = "../github-broker" }
+[dev-dependencies]
+tempfile = "3"
+hmac = "=0.12.1"
+sha2 = "=0.10.8"
+serde_json = "=1.0.140"
