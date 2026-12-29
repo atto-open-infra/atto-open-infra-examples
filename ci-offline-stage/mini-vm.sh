@@ -46,7 +46,7 @@ poweroff -f
 INIT
 chmod 755 "$guest/init"
 (cd "$guest"; find . -print0 | cpio --null -o -H newc | gzip -1) > "$input/rootfs.img"
-kernel=$(find /boot -name 'vmlinuz-*-generic' | sort -V | tail -1)
+kernel=$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*-generic' | sort -V | tail -1)
 test -n "$kernel"
 sudo cat "$kernel" > "$input/vmlinuz"
 cp "$tmp/reference.o" "$root/reference.o"
