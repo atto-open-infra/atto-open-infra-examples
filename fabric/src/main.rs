@@ -71,7 +71,13 @@ fn seed(db: &mut Store, remote: &mut impl ObjectStore) -> Record {
     .unwrap()
 }
 
-fn recover(db: &mut Store, remote: &mut impl ObjectStore, old: &Record, new_owner: &str) -> Record {
+fn recover(
+    db: &mut Store,
+    remote: &mut impl ObjectStore,
+    old: &Record,
+    new_owner: &str,
+    after_claim: impl FnOnce(),
+) -> Record {
     let s = decode(&old.payload).expect("invalid envelope");
     assert!(u64::try_from(s.epoch).unwrap() <= old.epoch);
     let epoch = i64::try_from(old.epoch.checked_add(1).unwrap()).unwrap();
@@ -81,6 +87,7 @@ fn recover(db: &mut Store, remote: &mut impl ObjectStore, old: &Record, new_owne
     let pending = check_pending(db, epoch);
     let current = authority::transfer(remote, ORDER, &old.guard(), new_owner).unwrap();
     assert_eq!(current.epoch, epoch as u64);
+    after_claim();
     assert_eq!(
         authority::commit(remote, ORDER, &old.guard(), old.payload.clone()).unwrap_err(),
         authority::Error::Stale
@@ -121,60 +128,85 @@ fn main() {
     .expect("cluster unavailable");
     let root = tempfile::tempdir().unwrap();
     let mut db = Store::open(root.path().join("worker.db")).unwrap();
-    match env::args().nth(1).as_deref() {
-        Some("submit") => {
-            seed(&mut db, &mut remote);
-            assert!(pay(&mut remote));
-            println!("payment durable, withholding acknowledgement");
-            loop {
-                thread::park()
+    let mode = env::args().nth(1);
+    match mode.as_deref() {
+        Some("submit" | "pause-after-payment") => {
+            let initial = seed(&mut db, &mut remote);
+            pay(&mut remote);
+            if mode.as_deref() == Some("pause-after-payment") {
+                pause("payment durable, withholding acknowledgement");
             }
+            db.acknowledge_message(ORDER, 1, ID).unwrap();
+            authority::commit(
+                &mut remote,
+                ORDER,
+                &initial.guard(),
+                encode(db.snapshot(ORDER, 1).unwrap()),
+            )
+            .unwrap();
         }
-        Some("standby") => {
+        Some("standby" | "pause-after-claim") => {
             let old = authority::read(&remote, ORDER).unwrap();
-            assert_eq!((&*old.owner, old.epoch), ("a", 1));
-            // This one-shot workload has a fixed progress deadline. The timeout
-            // permits an attempt only. The exact guard decides who can take over.
-            println!("watching a");
-            thread::sleep(Duration::from_secs(8));
-            let settled = recover(&mut db, &mut remote, &old, "b");
-            assert_eq!(settled.epoch, 2);
-        }
-        Some("verify") => {
-            let old = authority::read(&remote, ORDER).unwrap();
-            assert_eq!((&*old.owner, old.epoch), ("b", 2));
-            let receipt = remote.get(PAYMENT).unwrap().unwrap();
             let s = decode(&old.payload).unwrap();
-            assert_eq!(s.epoch, 2);
-            db.restore_snapshot(ORDER, 3, &s).unwrap();
-            assert_eq!(submit(&mut db, 3), Receipt::Duplicate(1));
-            assert!(!check_pending(&mut db, 3));
-            assert_eq!(receipt.bytes, AMOUNT);
-            assert_eq!(
-                authority::read(&remote, ORDER).unwrap().guard(),
-                old.guard()
-            );
-            println!("verified one settled order");
+            if s.position == 2 {
+                verify(&mut db, &remote);
+                return;
+            }
+            assert_eq!(s.position, 1);
+            println!("watching {}", old.owner);
+            thread::sleep(Duration::from_secs(8));
+            // Elapsed time only authorizes an attempt. Never overwrite a changed guard.
+            if authority::read(&remote, ORDER).unwrap().guard() != old.guard() {
+                verify(&mut db, &remote);
+                return;
+            }
+            let next = format!("standby-{}", old.epoch.checked_add(1).unwrap());
+            let settled = recover(&mut db, &mut remote, &old, &next, || {
+                if mode.as_deref() == Some("pause-after-claim") {
+                    pause("claim durable")
+                }
+            });
+            println!("settled epoch {}", settled.epoch);
         }
-        _ => panic!("expected submit, standby or verify"),
+        Some("verify") => verify(&mut db, &remote),
+        _ => panic!("expected submit, standby, verify or a test pause mode"),
     }
+}
+fn pause(message: &str) -> ! {
+    println!("{message}");
+    loop {
+        thread::park()
+    }
+}
+fn verify(db: &mut Store, remote: &impl ObjectStore) {
+    let old = authority::read(remote, ORDER).unwrap();
+    let receipt = remote.get(PAYMENT).unwrap().unwrap();
+    let s = decode(&old.payload).unwrap();
+    assert_eq!(u64::try_from(s.epoch).unwrap(), old.epoch);
+    assert_eq!(s.position, 2);
+    let next = s.epoch.checked_add(1).unwrap();
+    db.restore_snapshot(ORDER, next, &s).unwrap();
+    assert_eq!(submit(db, next), Receipt::Duplicate(1));
+    assert!(!check_pending(db, next));
+    assert_eq!(receipt.bytes, AMOUNT);
+    assert_eq!(authority::read(remote, ORDER).unwrap().guard(), old.guard());
+    println!("verified one settled order at epoch {}", old.epoch);
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use atto_object_store::MemoryStore;
-    fn disk() -> Store {
-        Store::open(":memory:").unwrap()
-    }
     #[test]
     fn lost_before_payment_and_after_transfer() {
+        let root = tempfile::tempdir().unwrap();
+        let disk = |name: &str| Store::open(root.path().join(name)).unwrap();
         let mut remote = MemoryStore::default();
-        let first = seed(&mut disk(), &mut remote);
+        let first = seed(&mut disk("a"), &mut remote);
         let second = authority::transfer(&mut remote, ORDER, &first.guard(), "b").unwrap();
-        let third = recover(&mut disk(), &mut remote, &second, "c");
+        let third = recover(&mut disk("c"), &mut remote, &second, "c", || {});
         assert_eq!(third.epoch, 3);
         let version = remote.get(PAYMENT).unwrap().unwrap().version;
-        recover(&mut disk(), &mut remote, &third, "d");
+        recover(&mut disk("d"), &mut remote, &third, "d", || {});
         assert_eq!(remote.get(PAYMENT).unwrap().unwrap().version, version);
     }
     #[test]
