@@ -1,0 +1,36 @@
+# Reference only; install after authorized host provisioning and qualification.
+# The root-owned executable MUST validate %i, policy, attempt and verified inputs.
+[Unit]
+Description=Atto CI disposable worker %i
+After=local-fs.target
+
+[Service]
+Type=exec
+User=atto-ci-worker
+Group=atto-ci-worker
+SupplementaryGroups=kvm
+ExecStart=/usr/local/libexec/atto-ci-verified-worker %i
+RuntimeMaxSec=900
+TimeoutStopSec=5
+KillMode=control-group
+SendSIGKILL=yes
+Restart=no
+MemoryAccounting=yes
+MemoryMax=2G
+TasksAccounting=yes
+TasksMax=64
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+ReadOnlyPaths=/var/lib/atto-ci/attempts/%i/input
+ReadWritePaths=/var/lib/atto-ci/attempts/%i/output
+UMask=0077
