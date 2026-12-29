@@ -1,0 +1,27 @@
+name: Offline CI staging and cgroup fixture
+on:
+  pull_request:
+    paths:
+      - 'ci-offline-stage/**'
+      - 'ci-worker-supervision/**'
+      - '.github/workflows/ci-offline-stage-reaper.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ci-offline-stage/**'
+      - 'ci-worker-supervision/**'
+      - '.github/workflows/ci-offline-stage-reaper.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test offline staging
+        run: cargo test --locked --manifest-path ci-offline-stage/Cargo.toml
+      - name: Test independent systemd retirement
+        run: bash ci-worker-supervision/test-reaper.sh
