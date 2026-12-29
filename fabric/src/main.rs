@@ -3,6 +3,7 @@ use atto_consensus::etcd::EtcdStore;
 use atto_fencing::authority::{self, Record};
 use atto_object_store::{Condition, ObjectStore};
 use atto_storage_sqlite::{messaging::Receipt, snapshot::Snapshot, Store};
+use std::process::Command;
 use std::{env, fs, thread, time::Duration};
 
 const ORDER: &str = "shop/order-42";
@@ -12,7 +13,7 @@ const AMOUNT: &[u8] = b"USD 500";
 
 fn encode(s: Snapshot) -> Vec<u8> {
     [
-        b"ORD1".as_slice(),
+        &binding(),
         &s.epoch.to_be_bytes(),
         &s.position.to_be_bytes(),
         &s.bytes,
@@ -20,7 +21,7 @@ fn encode(s: Snapshot) -> Vec<u8> {
     .concat()
 }
 fn decode(bytes: &[u8]) -> Option<Snapshot> {
-    let bytes = bytes.strip_prefix(b"ORD1")?;
+    let bytes = bytes.strip_prefix(binding().as_slice())?;
     let epoch = i64::from_be_bytes(bytes.get(..8)?.try_into().ok()?);
     let position = u64::from_be_bytes(bytes.get(8..16)?.try_into().ok()?);
     (epoch > 0 && bytes.len() > 16).then(|| Snapshot {
@@ -28,6 +29,86 @@ fn decode(bytes: &[u8]) -> Option<Snapshot> {
         position,
         bytes: bytes[16..].to_vec(),
     })
+}
+
+// Keep a missing receiver configuration from silently switching payment backends.
+fn provider() -> &'static [u8] {
+    if env::var_os("ATTO_FIXTURE_DB").is_some() {
+        b"SIM1"
+    } else {
+        b"ORD1"
+    }
+}
+
+fn binding() -> Vec<u8> {
+    if provider() == b"ORD1" {
+        return provider().to_vec();
+    }
+    let result = invoke("fixture-id");
+    assert!(result.status.success() && !result.stdout.is_empty());
+    [provider(), result.stdout.as_slice()].concat()
+}
+
+// Optional process boundary for the local lost-response drill.
+fn fixture(action: &str) {
+    use atto_storage_sqlite::cas::SqliteCas;
+    let path = std::path::PathBuf::from(config("ATTO_FIXTURE_DB"));
+    assert!(path.is_absolute());
+    let key = format!(
+        "{}/{}/{}",
+        config("ATTO_CLUSTER_ID"),
+        config("ATTO_NAMESPACE"),
+        PAYMENT
+    );
+    let mut store = SqliteCas::open(path).unwrap();
+    if action == "fixture-init" {
+        store.put("identity", vec![1], Condition::Absent).unwrap();
+        return;
+    }
+    let identity = store.get("identity").unwrap().unwrap();
+    if action == "fixture-id" {
+        println!("{}", identity.version.0);
+        return;
+    }
+    if action == "fixture-charge" {
+        let created = store.put(&key, AMOUNT.to_vec(), Condition::Absent).is_ok();
+        if created && env::var_os("ATTO_DROP_RECEIPT").is_some() {
+            // Simulate receiver failure after its durable transaction, before replying.
+            std::process::exit(75);
+        }
+    }
+    let receipt = store.get(&key).unwrap().unwrap();
+    assert_eq!(receipt.bytes, AMOUNT);
+    println!("receipt {} {}", key, receipt.version.0);
+}
+fn invoke(action: &str) -> std::process::Output {
+    Command::new(env::current_exe().unwrap())
+        .arg(action)
+        .output()
+        .unwrap()
+}
+fn receipt(remote: &impl ObjectStore) {
+    if provider() == b"SIM1" {
+        let result = invoke("fixture-read");
+        assert!(result.status.success(), "unknown receiver outcome");
+        assert!(!result.stdout.is_empty());
+    } else {
+        assert_eq!(remote.get(PAYMENT).unwrap().unwrap().bytes, AMOUNT);
+    }
+}
+fn deliver(remote: &mut impl ObjectStore) {
+    if provider() == b"SIM1" {
+        let result = invoke("fixture-charge");
+        if !result.status.success() {
+            assert_eq!(result.status.code(), Some(75), "receiver failed");
+            println!("lost payment response");
+            std::process::exit(75);
+        }
+        receipt(remote);
+    } else {
+        let created = pay(remote);
+        println!("payment created={created}");
+    }
 }
 
 // The conditional receipt IS the simulated payment. Never trigger a separate
@@ -93,11 +174,10 @@ fn recover(
         authority::Error::Stale
     );
     if pending {
-        let created = pay(remote);
-        println!("payment created={created}");
+        deliver(remote);
         db.acknowledge_message(ORDER, epoch, ID).unwrap();
     } else {
-        assert_eq!(remote.get(PAYMENT).unwrap().unwrap().bytes, AMOUNT);
+        receipt(remote);
         println!("already settled");
     }
     assert!(!check_pending(db, epoch));
@@ -113,6 +193,30 @@ fn config(name: &str) -> String {
     env::var(name).expect(name)
 }
 fn main() {
+    let mode = env::args().nth(1);
+    match mode.as_deref() {
+        Some(action @ ("fixture-charge" | "fixture-read" | "fixture-init" | "fixture-id")) => {
+            return fixture(action)
+        }
+        Some("supervise") => {
+            // A failed attempt may have committed. Each fresh attempt rereads the record.
+            for attempt in 1..=12 {
+                let result = Command::new(env::current_exe().unwrap())
+                    .arg("standby")
+                    .status()
+                    .unwrap();
+                if result.success() {
+                    return;
+                }
+                eprintln!("standby attempt {attempt} failed");
+                if attempt < 12 {
+                    thread::sleep(Duration::from_secs(2));
+                }
+            }
+            std::process::exit(1);
+        }
+        _ => {}
+    }
     let endpoints: Vec<_> = config("ATTO_ENDPOINTS")
         .split(',')
         .map(String::from)
@@ -128,11 +232,10 @@ fn main() {
     .expect("cluster unavailable");
     let root = tempfile::tempdir().unwrap();
     let mut db = Store::open(root.path().join("worker.db")).unwrap();
-    let mode = env::args().nth(1);
     match mode.as_deref() {
         Some("submit" | "pause-after-payment") => {
             let initial = seed(&mut db, &mut remote);
-            pay(&mut remote);
+            deliver(&mut remote);
             if mode.as_deref() == Some("pause-after-payment") {
                 pause("payment durable, withholding acknowledgement");
             }
@@ -180,7 +283,7 @@ fn pause(message: &str) -> ! {
 }
 fn verify(db: &mut Store, remote: &impl ObjectStore) {
     let old = authority::read(remote, ORDER).unwrap();
-    let receipt = remote.get(PAYMENT).unwrap().unwrap();
+    receipt(remote);
     let s = decode(&old.payload).unwrap();
     assert_eq!(u64::try_from(s.epoch).unwrap(), old.epoch);
     assert_eq!(s.position, 2);
@@ -188,7 +291,6 @@ fn verify(db: &mut Store, remote: &impl ObjectStore) {
     db.restore_snapshot(ORDER, next, &s).unwrap();
     assert_eq!(submit(db, next), Receipt::Duplicate(1));
     assert!(!check_pending(db, next));
-    assert_eq!(receipt.bytes, AMOUNT);
     assert_eq!(authority::read(remote, ORDER).unwrap().guard(), old.guard());
     println!("verified one settled order at epoch {}", old.epoch);
 }

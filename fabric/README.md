@@ -1,6 +1,6 @@
 # Recover one Atto Fabric order
 
-This standalone Rust sample needs stable Cargo, a C compiler and protoc. Run from the fabric directory on a disposable Ubuntu 24.04 host with current apt indexes, openssl and free loopback ports 12371–12373 and 12381–12383.
+This standalone Rust sample needs stable Cargo, a C compiler and protoc. Run from the fabric directory on a disposable Ubuntu 24.04 host with current apt indexes, openssl, socat, setsid and free loopback ports 12371–12373, 12381–12383 and 12391–12393.
 
 ```sh
 cargo test --locked
@@ -17,6 +17,10 @@ The script extracts etcd packages in a temporary directory, issues disposable cl
 3. After eight seconds without a guard change the standby tries a conditional transfer. Only a winning guard permits settlement. A timeout alone confers no authority. The old guard must fail. Redelivery must leave the payment modification revision unchanged.
 4. With two members down, a linearizable verification must fail. After quorum returns a fresh process restores from each restarted member and verifies one inbox result with no pending effect.
 5. A healthy order stays at epoch 1. A second failure after ownership transfer but before publishing a new snapshot recovers at epoch 3.
+
+6. A separate simulated receiver commits a payment to its own SQLite file and exits before replying. Each snapshot in this mode includes the receiver identity. A missing or mismatched receiver must fail before transfer. The test closes every Raft peer relay, checks that all three client listeners answer status requests and reject linearizable reads, then waits for two failed standby attempts. After reconnection the same supervisor must recover at epoch 2. All three members must agree and the receiver version must remain unchanged.
+
+The `supervise` command runs up to twelve fresh standby attempts separated by two seconds. Each attempt reads committed state again. Process startup and RPC deadlines add to the elapsed time. Exit 1 means the retry budget is exhausted. For longer outages use the systemd service with its own retry policy. The test-only `fixture-*` commands, `ATTO_FIXTURE_DB` and `ATTO_DROP_RECEIPT` require a trusted local environment. Keep the fixture path stable. Never share the SQLite file over a network. The simulated receiver is separate from the authority and has no external payment credentials.
 
 ## Separate hosts
 

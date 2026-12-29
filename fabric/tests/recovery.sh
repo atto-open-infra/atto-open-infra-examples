@@ -5,7 +5,22 @@ umask 077
 work=$(mktemp -d)
 export ATTO_FIXTURES=$work
 declare -A pids=()
+relays=()
+connect_peers() {
+ for i in 1 2 3; do
+   setsid socat "TCP4-LISTEN:1238$i,bind=127.0.0.1,reuseaddr,fork" "TCP4:127.0.0.1:1239$i" &
+   relays+=("$!")
+ done
+}
+disconnect_peers() {
+ for relay in "${relays[@]}"; do
+   kill -TERM -- "-$relay" || true
+   wait "$relay" || true
+ done
+ relays=()
+}
 cleanup() {
+  disconnect_peers
   for job in $(jobs -pr); do kill "$job" 2>/dev/null || true; done
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait || true
@@ -37,7 +52,7 @@ cluster=n1=https://127.0.0.1:12381,n2=https://127.0.0.1:12382,n3=https://127.0.0
 start() {
  local i=$1 c="https://127.0.0.1:1237$1" p="https://127.0.0.1:1238$1"
  etcd --name "n$i" --data-dir "$work/db$i" --initial-cluster "$cluster" \
-   --listen-client-urls "$c" --advertise-client-urls "$c" --listen-peer-urls "$p" --initial-advertise-peer-urls "$p" \
+   --listen-client-urls "$c" --advertise-client-urls "$c" --listen-peer-urls "https://127.0.0.1:1239$i" --initial-advertise-peer-urls "$p" \
    --client-cert-auth --trusted-ca-file "$work/client-ca.pem" --cert-file "$work/node$i.pem" --key-file "$work/node$i.key" \
    --peer-client-cert-auth --peer-trusted-ca-file "$work/peer-ca.pem" --peer-cert-file "$work/peer$i.pem" --peer-key-file "$work/peer$i.key" >"$work/n$i.log" 2>&1 &
  pids[$i]=$!
@@ -60,6 +75,8 @@ ready() {
  tail -20 "$work/n$1.log"
  return 1
 }
+command -v socat
+connect_peers
 for i in 1 2 3; do start "$i"; done
 for i in 1 2 3; do ready "$i"; done
 if etcdctl --endpoints=https://127.0.0.1:12371 --cacert="$work/client-ca.pem" --command-timeout=3s get unauthorized; then exit 1; fi
@@ -139,3 +156,38 @@ kill -KILL "$second"
 wait "$second" || test "$?" = 137
 "$worker" standby
 "$worker" verify | grep 'epoch 3$'
+
+# Isolate all peer channels while keeping every client listener and process alive.
+export ATTO_NAMESPACE=partition
+export ATTO_FIXTURE_DB="$work/receiver.db"
+"$worker" fixture-init
+rc=0
+ATTO_DROP_RECEIPT=1 "$worker" submit || rc=$?
+test "$rc" = 75
+original=$("$worker" fixture-read)
+# A missing backend must fail before the standby can claim or make a payment.
+if env -u ATTO_FIXTURE_DB "$worker" standby; then exit 1; fi
+ATTO_FIXTURE_DB="$work/wrong.db" "$worker" fixture-init
+if ATTO_FIXTURE_DB="$work/wrong.db" "$worker" standby; then exit 1; fi
+disconnect_peers
+sleep 4
+for i in 1 2 3; do
+ kill -0 "${pids[$i]}"
+ ctl "$i" endpoint status -w json >/dev/null
+ if ctl "$i" get /atto/ >/dev/null; then exit 1; fi
+done
+"$worker" supervise >"$work/watch" 2>&1 &
+supervisor=$!
+await_line watch 'standby attempt 2 failed'
+kill -0 "$supervisor"
+test "$original" = "$("$worker" fixture-read)"
+connect_peers
+for i in 1 2 3; do ready "$i"; done
+wait "$supervisor" || { cat "$work/watch"; exit 1; }
+grep 'standby attempt' "$work/watch"
+grep 'settled epoch 2' "$work/watch"
+for i in 1 2 3; do
+ ATTO_ENDPOINTS=https://127.0.0.1:1237$i "$worker" verify | grep 'epoch 2$'
+done
+test "$original" = "$("$worker" fixture-read)"
+echo 'Partition healed with the original receiver version'
