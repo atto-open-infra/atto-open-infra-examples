@@ -25,3 +25,8 @@ jobs:
           "$RUNNER_TEMP/ci-benchmark-test"
       - name: Test persistent signed evidence
         run: cargo test --manifest-path ci-benchmark/Cargo.toml
+      - name: Observe resolved public dependency lock
+        run: |
+          echo ATTO_LOCK_BEGIN
+          cat ci-benchmark/Cargo.lock
+          echo ATTO_LOCK_END
