@@ -23,3 +23,5 @@ jobs:
         run: |
           rustc --edition=2021 --test -D warnings ci-benchmark/src/lib.rs -o "$RUNNER_TEMP/ci-benchmark-test"
           "$RUNNER_TEMP/ci-benchmark-test"
+      - name: Test persistent signed evidence
+        run: cargo test --manifest-path ci-benchmark/Cargo.toml
