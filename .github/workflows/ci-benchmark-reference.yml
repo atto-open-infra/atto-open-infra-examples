@@ -24,9 +24,4 @@ jobs:
           rustc --edition=2021 --test -D warnings ci-benchmark/src/lib.rs -o "$RUNNER_TEMP/ci-benchmark-test"
           "$RUNNER_TEMP/ci-benchmark-test"
       - name: Test persistent signed evidence
-        run: cargo test --manifest-path ci-benchmark/Cargo.toml
-      - name: Observe resolved public dependency lock
-        run: |
-          echo ATTO_LOCK_BEGIN
-          cat ci-benchmark/Cargo.lock
-          echo ATTO_LOCK_END
+        run: cargo test --locked --manifest-path ci-benchmark/Cargo.toml
