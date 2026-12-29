@@ -1,0 +1,25 @@
+name: Paired CI benchmark reference
+on:
+  pull_request:
+    paths:
+      - 'ci-benchmark/**'
+      - '.github/workflows/ci-benchmark-reference.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ci-benchmark/**'
+      - '.github/workflows/ci-benchmark-reference.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test paired observation validation
+        run: |
+          rustc --edition=2021 --test -D warnings ci-benchmark/src/lib.rs -o "$RUNNER_TEMP/ci-benchmark-test"
+          "$RUNNER_TEMP/ci-benchmark-test"
