@@ -74,10 +74,10 @@ export ATTO_CA="$work/client-ca.pem" ATTO_CERT="$work/probe.pem" ATTO_KEY="$work
 export ATTO_NAMESPACE=orders
 worker=target/debug/fabric-order
 export ATTO_ENDPOINTS=https://127.0.0.1:1237$leader
-"$worker" submit >"$work/a" &
+"$worker" pause-after-payment >"$work/a" &
 a=$!
 await_line() {
- for attempt in {1..100}; do
+ for attempt in {1..250}; do
    if grep -q "$2" "$work/$1"; then return; fi
    sleep 0.1
  done
@@ -118,3 +118,24 @@ ATTO_ENDPOINTS=https://127.0.0.1:1237$leader "$worker" verify
 start "$other"
 ready "$other"
 ATTO_ENDPOINTS=https://127.0.0.1:1237$other "$worker" verify
+
+# A healthy submission needs no ownership change.
+export ATTO_NAMESPACE=healthy
+"$worker" submit
+"$worker" standby
+"$worker" verify | grep 'epoch 1$'
+
+# The next standby must handle a snapshot older than its current owner.
+export ATTO_NAMESPACE=double-failure
+"$worker" pause-after-payment >"$work/first" &
+first=$!
+await_line first 'payment durable'
+kill -KILL "$first"
+wait "$first" || test "$?" = 137
+"$worker" pause-after-claim >"$work/second" &
+second=$!
+await_line second 'claim durable'
+kill -KILL "$second"
+wait "$second" || test "$?" = 137
+"$worker" standby
+"$worker" verify | grep 'epoch 3$'
