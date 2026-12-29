@@ -1,0 +1,12 @@
+[package]
+name = "fabric-order"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+atto-consensus = { git = "https://github.com/atto-open-infra/atto-consensus.rs.git", rev = "8b45cbff28d29a4075c9681d5003bdc42fd35a1a", features = ["etcd"] }
+atto-fencing = { git = "https://github.com/atto-open-infra/atto-fencing.rs.git", rev = "503abd0f3f53f48993d4e1487af89aaedece08df" }
+atto-storage-sqlite = { git = "https://github.com/atto-open-infra/atto-storage-sqlite.rs.git", rev = "de7be549811010d5ceb4b72e0b538803dbdfc8c7" }
+atto-object-store = { git = "https://github.com/atto-open-infra/atto-object-store.rs.git", rev = "401689d9b568f9afca3654e0006a25e2abb3cc9c" }
+tempfile = "3"
