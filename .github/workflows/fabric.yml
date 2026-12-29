@@ -12,14 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-      - name: Resolve public dependency lock for review
-        run: |
-          cargo generate-lockfile
-          echo LOCK_BEGIN
-          gzip -nc Cargo.lock | base64
-          echo LOCK_END
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
+      - run: |
+          sed "s|/usr/local/bin/fabric-order|$PWD/target/debug/fabric-order|" fabric-standby.service > "$RUNNER_TEMP/fabric-standby.service"
+          systemd-analyze verify "$RUNNER_TEMP/fabric-standby.service"
       - run: bash tests/recovery.sh
