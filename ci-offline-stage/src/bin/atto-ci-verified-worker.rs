@@ -46,6 +46,29 @@ fn fresh(original: &str, path: &Path, expires: u64) -> Result<()> {
     }
     Ok(())
 }
+fn collect(bytes: &[u8], expected: [u8; 32]) -> Result<Vec<u8>> {
+    let report = std::str::from_utf8(bytes)?;
+    let mut frames = report
+        .lines()
+        .filter_map(|s| s.trim_end().strip_prefix("ATTO_OBJECT_HEX "));
+    let data = frames.next().ok_or("missing artifact")?;
+    if frames.next().is_some()
+        || data.is_empty()
+        || data.len() > 262144
+        || data.len() % 2 != 0
+        || !data.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("invalid artifact frame".into());
+    }
+    let object = (0..data.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&data[i..i + 2], 16))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if <[u8; 32]>::from(Sha256::digest(&object)) != expected {
+        return Err("artifact mismatch".into());
+    }
+    Ok(object)
+}
 fn main() -> Result<()> {
     let id = env::args().nth(1).ok_or("missing attempt")?;
     hex(&id)?;
@@ -181,20 +204,44 @@ fn main() -> Result<()> {
     if bytes.len() > 1048576 {
         return Err("serial quota".into());
     }
-    let report = String::from_utf8_lossy(&bytes);
-    let mut lines = report
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("ATTO_OBJECT_OK "));
-    if hex(lines.next().ok_or("missing guest result")?)? != expected || lines.next().is_some() {
-        return Err("unexpected guest result".into());
-    }
+    let artifact = collect(&bytes, expected)?;
     fresh(&original, &authority, expires)?;
-    println!("Mini diagnostic matched reference object and guest execution marker");
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(output.join("guest.o"))?;
+    std::io::Write::write_all(&mut out, &artifact)?;
+    out.sync_all()?;
+    fresh(&original, &authority, expires)?;
+    println!("Host verified {} guest object bytes", artifact.len());
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn artifact_frames() {
+        let d = Sha256::digest([0xab, 0xcd]).into();
+        assert_eq!(
+            collect(b"ATTO_OBJECT_HEX abcd\r\n", d).unwrap(),
+            [0xab, 0xcd]
+        );
+        for bad in [
+            "ATTO_OBJECT_OK abcd",
+            "ATTO_OBJECT_HEX abce",
+            "ATTO_OBJECT_HEX abc",
+            "ATTO_OBJECT_HEX abcd\nATTO_OBJECT_HEX abcd",
+            "ATTO_OBJECT_HEX xxxx",
+        ] {
+            assert!(collect(bad.as_bytes(), d).is_err());
+        }
+        assert!(collect(
+            format!("ATTO_OBJECT_HEX {}", "aa".repeat(131073)).as_bytes(),
+            d
+        )
+        .is_err());
+    }
     #[test]
     fn rejects_unsafe_identity() {
         for id in ["../escape", "é", &"0".repeat(64), &"X".repeat(64)] {

@@ -41,7 +41,9 @@ echo ATTO_STEP_link
 /ld -static -z noexecstack -o /probe /start.o /add.o
 echo ATTO_STEP_execute
 /probe
-echo "ATTO_OBJECT_OK $(sha256sum /add.o | cut -d' ' -f1)"
+printf 'ATTO_OBJECT_HEX '
+hexdump -v -e '1/1 "%02x"' /add.o
+echo
 poweroff -f
 INIT
 chmod 755 "$guest/init"
@@ -56,4 +58,6 @@ if ! cargo run --manifest-path ci-controller/Cargo.toml --example mini_claim -- 
   done
   exit 1
 fi
+cmp "$root/reference.o" "$root/output/guest.o"
+echo "Host byte comparison passed"
 echo "Mini object matched sha256=$(digest "$tmp/reference.o")"
