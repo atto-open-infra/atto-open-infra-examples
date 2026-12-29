@@ -30,11 +30,16 @@ set -eu
 export PATH=/bin:/
 /bin/busybox mount -t devtmpfs devtmpfs /dev
 exec </dev/console >/dev/console 2>&1
+echo ATTO_STEP_boot
+/bin/busybox mount -t proc proc /proc
 /bin/busybox --install -s /bin
-mount -t proc proc /proc
+echo ATTO_STEP_unpack
 for archive in /source.tar /dependencies.tar /toolchain.tar; do tar -xf "$archive" -C /; done
+echo ATTO_STEP_compile
 /atto-mini emit-object </add.atto >/add.o
+echo ATTO_STEP_link
 /ld -static -z noexecstack -o /probe /start.o /add.o
+echo ATTO_STEP_execute
 /probe
 echo "ATTO_OBJECT_OK $(sha256sum /add.o | cut -d' ' -f1)"
 poweroff -f
@@ -44,13 +49,11 @@ chmod 755 "$guest/init"
 kernel=$(find /boot -name 'vmlinuz-*-generic' | sort -V | tail -1)
 test -n "$kernel"
 sudo cat "$kernel" > "$input/vmlinuz"
-{
-  printf 'v1 %s %s 1 %s %s %s' "$id" "$GITHUB_RUN_ID" "$(($(date +%s)+180))" "$(digest "$input/vmlinuz")" "$(digest "$tmp/reference.o")"
-  for f in source.tar dependencies.tar toolchain.tar rootfs.img; do
-    printf ' %s %s' "$(digest "$input/$f")" "$(stat -c %s "$input/$f")"
+cp "$tmp/reference.o" "$root/reference.o"
+if ! cargo run --manifest-path ci-controller/Cargo.toml --example mini_claim -- "$id"; then
+  for step in boot unpack compile link execute; do
+    if grep -q "^ATTO_STEP_$step" "$root/output/serial.log" 2>/dev/null; then echo "Reached $step"; fi
   done
-  echo
-} > "$root/lease"
-chmod 400 "$root/lease"
-ci-offline-stage/target/debug/atto-ci-verified-worker "$id"
+  exit 1
+fi
 echo "Mini object matched sha256=$(digest "$tmp/reference.o")"
