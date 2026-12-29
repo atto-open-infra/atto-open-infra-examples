@@ -7,9 +7,13 @@ publish = false
 [dependencies]
 atto-object-store = { git = "https://github.com/atto-open-infra/atto-object-store.rs.git", rev = "401689d9b568f9afca3654e0006a25e2abb3cc9c" }
 atto-fencing = { git = "https://github.com/atto-open-infra/atto-fencing.rs.git", rev = "55b58d00b87c1c7d4d8dbc533c9d530f77ecdd31" }
-atto-storage-sqlite = { git = "https://github.com/atto-open-infra/atto-storage-sqlite.rs.git", rev = "b2c8ac356791f141e40685574289efc7fee04658" }
+atto-storage-sqlite = { git = "https://github.com/atto-open-infra/atto-storage-sqlite.rs.git", rev = "e73c04b674e196826408a4f53120151f52baaf84" }
 atto-migration = { git = "https://github.com/atto-open-infra/atto-migration.rs.git", rev = "3281a491c0de0d1f8811f7285d4254b4ae9b1f40" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 [dev-dependencies]
 tempfile = "3"
+atto-discovery = { git = "https://github.com/atto-open-infra/atto-discovery.rs.git", rev = "49ba6fcfc2af63566e6e04d88af2dbf244b292e5" }
+atto-router = { git = "https://github.com/atto-open-infra/atto-router.rs.git", rev = "829066a2515c1de9f635d8ffee2349dcb743f807" }
+atto-placement = { git = "https://github.com/atto-open-infra/atto-placement.rs.git", rev = "10be2db229a9025a8350c424cb3c99e2a3f2e76f" }
+quorum-fencing = { package = "atto-fencing", git = "https://github.com/atto-open-infra/atto-fencing.rs.git", rev = "503abd0f3f53f48993d4e1487af89aaedece08df" }
