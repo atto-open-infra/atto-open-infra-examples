@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["atto_fencing","atto_migration","atto_object_store","atto_storage_sqlite","serde","serde_json"]}
