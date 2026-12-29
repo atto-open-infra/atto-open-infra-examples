@@ -88,6 +88,7 @@ for i in 1 2 3; do
  if [[ "$member" == "$elected" ]]; then leader=$i; fi
 done
 export ATTO_CA="$work/client-ca.pem" ATTO_CERT="$work/probe.pem" ATTO_KEY="$work/probe.key"
+export TMPDIR="$work"
 export ATTO_NAMESPACE=orders
 worker=target/debug/fabric-order
 export ATTO_ENDPOINTS=https://127.0.0.1:1237$leader
@@ -164,6 +165,7 @@ export ATTO_FIXTURE_DB="$work/receiver.db"
 rc=0
 ATTO_DROP_RECEIPT=1 "$worker" submit || rc=$?
 test "$rc" = 75
+export ATTO_EXPECT_RECEIVER=$("$worker" fixture-id)
 original=$("$worker" fixture-read)
 # A missing backend must fail before the standby can claim or make a payment.
 if env -u ATTO_FIXTURE_DB "$worker" standby; then exit 1; fi

@@ -13,7 +13,7 @@ const AMOUNT: &[u8] = b"USD 500";
 
 fn encode(s: Snapshot) -> Vec<u8> {
     [
-        &binding(),
+        binding().as_slice(),
         &s.epoch.to_be_bytes(),
         &s.position.to_be_bytes(),
         &s.bytes,
@@ -44,9 +44,19 @@ fn binding() -> Vec<u8> {
     if provider() == b"ORD1" {
         return provider().to_vec();
     }
-    let result = invoke("fixture-id");
-    assert!(result.status.success() && !result.stdout.is_empty());
-    [provider(), result.stdout.as_slice()].concat()
+    [provider(), fixture_identity()].concat()
+}
+
+fn fixture_identity() -> &'static [u8] {
+    static IDENTITY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let result = Command::new(env::current_exe().unwrap())
+            .arg("fixture-id")
+            .output()
+            .unwrap();
+        assert!(result.status.success() && !result.stdout.is_empty());
+        result.stdout
+    })
 }
 
 // Optional process boundary for the local lost-response drill.
@@ -70,6 +80,10 @@ fn fixture(action: &str) {
         println!("{}", identity.version.0);
         return;
     }
+    assert_eq!(
+        config("ATTO_EXPECT_RECEIVER").trim_end(),
+        identity.version.0
+    );
     if action == "fixture-charge" {
         let created = store.put(&key, AMOUNT.to_vec(), Condition::Absent).is_ok();
         if created && env::var_os("ATTO_DROP_RECEIPT").is_some() {
@@ -84,6 +98,10 @@ fn fixture(action: &str) {
 fn invoke(action: &str) -> std::process::Output {
     Command::new(env::current_exe().unwrap())
         .arg(action)
+        .env(
+            "ATTO_EXPECT_RECEIVER",
+            std::str::from_utf8(fixture_identity()).unwrap(),
+        )
         .output()
         .unwrap()
 }
