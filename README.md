@@ -1,6 +1,6 @@
 # atto-open-infra-examples
 
-Standalone open infrastructure examples. Public project of [Atto Open Infra](https://github.com/atto-open-infra). Initial design; capabilities are planned, not verified.
+Standalone open infrastructure examples. Public project of [Atto Open Infra](https://github.com/atto-open-infra). See the [Atto Fabric recovery drill](fabric/README.md) for the executable order example, its failure model and multi-host setup.
 
 ## Architecture and deliverables
 

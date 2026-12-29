@@ -1,0 +1,22 @@
+name: Fabric order recovery
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: fabric
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler socat
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - run: |
+          sed "s|/usr/local/bin/fabric-order|$PWD/target/debug/fabric-order|" fabric-standby.service > "$RUNNER_TEMP/fabric-standby.service"
+          systemd-analyze verify "$RUNNER_TEMP/fabric-standby.service"
+      - run: bash tests/recovery.sh

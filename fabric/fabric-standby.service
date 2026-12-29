@@ -1,0 +1,23 @@
+[Unit]
+Description=Atto Fabric one-order standby
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+User=fabric
+EnvironmentFile=/etc/fabric/order.env
+ExecStart=/usr/local/bin/fabric-order standby
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=90
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+LimitCORE=0
